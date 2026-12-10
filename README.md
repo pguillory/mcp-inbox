@@ -116,6 +116,20 @@ A server that supports this extension advertises it in the `extensions` field of
 }
 ```
 
+A client that supports this extension declares it the same way, in the `extensions` field of the `io.modelcontextprotocol/clientCapabilities` object it sends in `_meta` on every request. The settings object is empty. This tells the server that the client will poll the inbox, so messages it appends will be read.
+
+```json
+{
+  "_meta": {
+    "io.modelcontextprotocol/clientCapabilities": {
+      "extensions": {
+        "io.github.pguillory/inbox": {}
+      }
+    }
+  }
+}
+```
+
 The extension identifier `io.github.pguillory/inbox` is **provisional**.
 
 A client SHOULD NOT send `inbox/poll` to a server that does not advertise the extension. A server that does not support the extension ignores the unknown `_meta` key and behaves as a core MCP server.
@@ -165,7 +179,9 @@ The agent joins a meeting. The client includes the session ID in `_meta`; the ag
     "arguments": { "meeting_id": "weekly-sync" },
     "_meta": {
       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-      "io.modelcontextprotocol/clientCapabilities": {},
+      "io.modelcontextprotocol/clientCapabilities": {
+        "extensions": { "io.github.pguillory/inbox": {} }
+      },
       "io.github.pguillory/inboxSessionId": "3f6c1e2a-9b4d-4c8e-a7f1-5d2b8e0c9a41"
     }
   }
@@ -193,7 +209,9 @@ The client's first poll for this session omits the cursor:
   "params": {
     "_meta": {
       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-      "io.modelcontextprotocol/clientCapabilities": {},
+      "io.modelcontextprotocol/clientCapabilities": {
+        "extensions": { "io.github.pguillory/inbox": {} }
+      },
       "io.github.pguillory/inboxSessionId": "3f6c1e2a-9b4d-4c8e-a7f1-5d2b8e0c9a41"
     }
   }
@@ -235,7 +253,9 @@ The client polls again at once with the new cursor:
     "maxBytes": 65536,
     "_meta": {
       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-      "io.modelcontextprotocol/clientCapabilities": {},
+      "io.modelcontextprotocol/clientCapabilities": {
+        "extensions": { "io.github.pguillory/inbox": {} }
+      },
       "io.github.pguillory/inboxSessionId": "3f6c1e2a-9b4d-4c8e-a7f1-5d2b8e0c9a41"
     }
   }
