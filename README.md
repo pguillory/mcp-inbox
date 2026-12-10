@@ -66,7 +66,7 @@ The client reads a session's log with `inbox/poll`. The session ID comes from `_
 | Param | Type | Required | Description |
 |---|---|---|---|
 | `cursor` | string | No | Opaque cursor returned by a previous poll. Omit it to start from the beginning of what the server holds for the session. |
-| `max_bytes` | integer | No | Requested upper bound on the size of the returned messages. The server applies its own default when it is absent and its own cap when it is larger. |
+| `maxBytes` | integer | No | Requested upper bound on the size of the returned messages. The server applies its own default when it is absent and its own cap when it is larger. |
 
 ### Behavior
 
@@ -74,8 +74,8 @@ This is a long poll.
 
 - If the log holds messages after `cursor`, the server responds with them.
 - Otherwise the server holds the request until messages arrive or its own timeout passes, then responds. A response after timeout may contain no messages.
-- If at least one message is waiting, the server MUST return at least one, even if that one message alone exceeds `max_bytes`.
-- How the server measures size against `max_bytes` is up to the server; it is a limit on the response, not a contract about exact byte counts.
+- If at least one message is waiting, the server MUST return at least one, even if that one message alone exceeds `maxBytes`.
+- How the server measures size against `maxBytes` is up to the server; it is a limit on the response, not a contract about exact byte counts.
 
 There is no "more" flag and no client-supplied wait time. Whether a response is full, partial, or empty, the client simply polls again with the returned cursor.
 
@@ -128,7 +128,7 @@ interface InboxPollRequest {
   method: "inbox/poll";
   params: {
     cursor?: string;
-    max_bytes?: number;
+    maxBytes?: number;
     _meta: {
       "io.github.pguillory/inboxSessionId": string;
       // plus the per-request fields required by MCP 2026-07-28
@@ -232,7 +232,7 @@ The client polls again at once with the new cursor:
   "method": "inbox/poll",
   "params": {
     "cursor": "c-000042",
-    "max_bytes": 65536,
+    "maxBytes": 65536,
     "_meta": {
       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
       "io.modelcontextprotocol/clientCapabilities": {},
@@ -280,7 +280,7 @@ This section is not part of the specification. It lists options some implementat
 - **The session ID is a bearer-like identifier.** Anyone who knows it may be able to read that session's messages, unless the server also checks the credential. Clients should generate it with a cryptographically secure random source. Clients and servers should avoid logging it carelessly and should treat it with the same care as other secrets in request metadata.
 - **Messages are untrusted content.** A message can carry text written by third parties, such as meeting participants or chat members, and may attempt prompt injection. Clients present it to the agent as untrusted content attributed to the server, as they would a tool result.
 - **Unsolicited messages.** A server can append messages the agent did not ask for. Clients may wish to let users limit which servers can deliver messages, or how those messages reach the agent.
-- **Response size.** `max_bytes` lets a client bound response size, but a single message may exceed it. Clients should still enforce their own limits on what they accept and on what they pass to the agent.
+- **Response size.** `maxBytes` lets a client bound response size, but a single message may exceed it. Clients should still enforce their own limits on what they accept and on what they pass to the agent.
 - **Resource use.** Each session holds one open long poll per server. Servers should size timeouts and connection limits accordingly.
 
 ## License
