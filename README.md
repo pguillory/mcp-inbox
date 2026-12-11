@@ -9,7 +9,7 @@
 
 ## Abstract
 
-MCP Inbox lets an MCP server deliver messages to one particular agent session of an MCP client. The client attaches a stable session ID to every request it sends. The server keeps an ordered log of messages for each session ID, and the client reads that log with a long-polling `inbox/poll` method. Each message has the shape of a tool result and is presented to the agent the same way.
+MCP Inbox lets an MCP server deliver messages to one particular agent session of an MCP client. For each server, the client assigns each agent session a stable inbox ID and attaches it to every request it sends to that server. The server keeps an ordered log of messages for each inbox ID, and the client reads that log with a long-polling `inbox/poll` method. Each message has the shape of a tool result and is presented to the agent the same way.
 
 Typical uses:
 
@@ -23,7 +23,7 @@ The MCP Events Extension, [SEP-3415](https://modelcontextprotocol.io/seps/3415-e
 1. **The server cannot tell agent sessions apart.** [SEP-2567](https://modelcontextprotocol.io/seps/2567-sessionless-mcp) removed the protocol-level session from MCP as of revision 2026-07-28, and each request is processed independently. When several agent sessions of one client share a credential, the server sees the same principal for all of them. SEP-3415 keys subscriptions by principal and by what is subscribed to, so it has no way to direct a message to one session and not another.
 2. **A tool call cannot create a subscription.** In SEP-3415, subscriptions are created by the client through `events/*` requests. In the use cases above the natural trigger is the agent's own tool call (`meeting_join`, `channel_join`), and the server needs to tie the resulting stream to the session that made that call.
 
-MCP Inbox addresses both with two small pieces: a client-supplied session ID carried in `_meta`, and a single polling method.
+MCP Inbox addresses both with two small pieces: a client-supplied inbox ID carried in `_meta`, and a single polling method.
 
 ## Conventions
 
@@ -31,36 +31,36 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" are to be in
 
 "Session" in this document means an agent session of the client (for example, one conversation or one agent), not a protocol or transport session.
 
-## 1. Session identity
+## 1. Inbox ID
 
-The client assigns each agent session a globally unique session ID for each server it uses.
+The client assigns each agent session an inbox ID for each server it uses. Each inbox ID is globally unique.
 
-- The session ID is a string. Clients SHOULD use a randomly generated UUID (version 4, [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562)).
-- Clients SHOULD send each server a different session ID for the same agent session, so that a server cannot use the session ID it sees to read that session's messages from another server.
-- The session ID is stable for the whole life of the agent session, including across client restarts.
-- The client MUST send the session ID on every request to a server that supports this extension, including tool calls and `inbox/poll`. It is carried in the request params' `_meta` under the key:
+- The inbox ID is a string. Clients SHOULD use a randomly generated UUID (version 4, [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562)).
+- Clients SHOULD assign each server a different inbox ID for the same agent session, so that a server cannot use the inbox ID it sees to read that session's messages from another server.
+- The inbox ID is stable for the whole life of the agent session, including across client restarts.
+- The client MUST send the inbox ID on every request to a server that supports this extension, including tool calls and `inbox/poll`. It is carried in the request params' `_meta` under the key:
 
   ```
-  io.github.pguillory/inboxSessionId
+  io.github.pguillory/inboxId
   ```
 
   This key is **provisional** and may change before the extension is stable.
-- The session ID is not shown to the agent or model. It is protocol metadata, not part of any tool input or output.
+- The inbox ID is not shown to the agent or model. It is protocol metadata, not part of any tool input or output.
 
 The key follows the [`_meta` key naming rules](https://modelcontextprotocol.io/specification/2026-07-28/basic/index#_meta) of MCP 2026-07-28.
 
 ## 2. Server state
 
-For each session ID it has seen, the server keeps an ordered log of messages, similar to a single partition in a log-based message broker.
+For each inbox ID it has seen, the server keeps an ordered log of messages, similar to a single partition in a log-based message broker.
 
 - The server appends messages to a session's log whenever it chooses.
-- Typically a tool call creates the association. For example, the handler for `meeting_join` reads the session ID from the request's `_meta` and ties the joined meeting to that session; later transcript chunks are appended to that session's log.
-- The server MAY append unsolicited messages (for example, an invite) to the log of any session ID it has seen.
+- Typically a tool call creates the association. For example, the handler for `meeting_join` reads the inbox ID from the request's `_meta` and ties the joined meeting to that session; later transcript chunks are appended to that session's log.
+- The server MAY append unsolicited messages (for example, an invite) to the log of any inbox ID it has seen.
 - Messages in a log are delivered in the order they were appended.
 
 ## 3. Method: `inbox/poll`
 
-The client reads a session's log with `inbox/poll`. The session ID comes from `_meta`, as on every other request.
+The client reads a session's log with `inbox/poll`. The inbox ID comes from `_meta`, as on every other request.
 
 ### Request
 
@@ -87,7 +87,7 @@ There is no "more" flag and no client-supplied wait time. Whether a response is 
 | `messages` | Message[] | Messages after the request cursor, in log order. May be empty. |
 | `cursor` | string | Opaque cursor to send on the next poll. |
 
-If `inbox/poll` is sent without a session ID in `_meta`, the server SHOULD reject it with JSON-RPC error `-32602` (Invalid params).
+If `inbox/poll` is sent without an inbox ID in `_meta`, the server SHOULD reject it with JSON-RPC error `-32602` (Invalid params).
 
 ### Client polling
 
@@ -145,7 +145,7 @@ interface InboxPollRequest {
     cursor?: string;
     maxBytes?: number;
     _meta: {
-      "io.github.pguillory/inboxSessionId": string;
+      "io.github.pguillory/inboxId": string;
       // plus the per-request fields required by MCP 2026-07-28
       [key: string]: unknown;
     };
@@ -168,7 +168,7 @@ interface InboxMessage {
 
 ## 7. Example
 
-The agent joins a meeting. The client includes the session ID in `_meta`; the agent never sees it.
+The agent joins a meeting. The client includes the inbox ID in `_meta`; the agent never sees it.
 
 ```json
 {
@@ -183,7 +183,7 @@ The agent joins a meeting. The client includes the session ID in `_meta`; the ag
       "io.modelcontextprotocol/clientCapabilities": {
         "extensions": { "io.github.pguillory/inbox": {} }
       },
-      "io.github.pguillory/inboxSessionId": "3f6c1e2a-9b4d-4c8e-a7f1-5d2b8e0c9a41"
+      "io.github.pguillory/inboxId": "3f6c1e2a-9b4d-4c8e-a7f1-5d2b8e0c9a41"
     }
   }
 }
@@ -213,7 +213,7 @@ The client's first poll for this session omits the cursor:
       "io.modelcontextprotocol/clientCapabilities": {
         "extensions": { "io.github.pguillory/inbox": {} }
       },
-      "io.github.pguillory/inboxSessionId": "3f6c1e2a-9b4d-4c8e-a7f1-5d2b8e0c9a41"
+      "io.github.pguillory/inboxId": "3f6c1e2a-9b4d-4c8e-a7f1-5d2b8e0c9a41"
     }
   }
 }
@@ -257,7 +257,7 @@ The client polls again at once with the new cursor:
       "io.modelcontextprotocol/clientCapabilities": {
         "extensions": { "io.github.pguillory/inbox": {} }
       },
-      "io.github.pguillory/inboxSessionId": "3f6c1e2a-9b4d-4c8e-a7f1-5d2b8e0c9a41"
+      "io.github.pguillory/inboxId": "3f6c1e2a-9b4d-4c8e-a7f1-5d2b8e0c9a41"
     }
   }
 }
@@ -284,7 +284,7 @@ The following are deliberately left undefined by this extension. Servers and cli
 - **Retention and acknowledgment.** How long a server keeps messages, whether a poll acknowledges anything, and what happens when a cursor refers to messages the server no longer holds.
 - **Session end and cleanup.** How a server learns that a session is over, and when it discards a session's log or the resources tied to it.
 - **Multiple concurrent pollers for one session.** What happens if more than one `inbox/poll` for the same session is outstanding at once.
-- **Binding session IDs to credentials.** Whether and how a server ties a session ID to the credential or principal that first used it.
+- **Binding inbox IDs to credentials.** Whether and how a server ties an inbox ID to the credential or principal that first used it.
 - **Webhooks and push delivery.** Delivery other than long polling.
 
 ## 9. Implementation notes (non-normative)
@@ -292,13 +292,13 @@ The following are deliberately left undefined by this extension. Servers and cli
 This section is not part of the specification. It lists options some implementations may find useful.
 
 - **Poll absence as liveness.** Because clients poll continuously, a server may treat a long gap with no polls for a session as a sign the session has ended, and release resources tied to it.
-- **Keying by credential plus session ID.** A server may key its logs by the pair (authenticated principal, session ID) rather than session ID alone, so that a session ID presented under another credential reaches a different, empty log.
+- **Keying by credential plus inbox ID.** A server may key its logs by the pair (authenticated principal, inbox ID) rather than inbox ID alone, so that an inbox ID presented under another credential reaches a different, empty log.
 - **Cursor persistence.** A client that stores the latest cursor with the session can resume after a restart without receiving messages again.
 - **Cursor design.** A log offset or sequence number makes a simple cursor; cursors stay opaque to clients either way.
 
 ## 10. Security considerations
 
-- **The session ID is a bearer-like identifier.** Anyone who knows it may be able to read that session's messages, unless the server also checks the credential. Every server a session uses sees the ID sent to it, so clients should send each server a different one. Clients should generate it with a cryptographically secure random source. Clients and servers should avoid logging it carelessly and should treat it with the same care as other secrets in request metadata.
+- **The inbox ID is a bearer-like identifier.** Anyone who knows it may be able to read that session's messages, unless the server also checks the credential. Every server a session uses sees the ID sent to it, so clients should send each server a different one. Clients should generate it with a cryptographically secure random source. Clients and servers should avoid logging it carelessly and should treat it with the same care as other secrets in request metadata.
 - **Messages are untrusted content.** A message can carry text written by third parties, such as meeting participants or chat members, and may attempt prompt injection. Clients present it to the agent as untrusted content attributed to the server, as they would a tool result.
 - **Unsolicited messages.** A server can append messages the agent did not ask for. Clients may wish to let users limit which servers can deliver messages, or how those messages reach the agent.
 - **Response size.** `maxBytes` lets a client bound response size, but a single message may exceed it. Clients should still enforce their own limits on what they accept and on what they pass to the agent.
