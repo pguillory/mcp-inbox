@@ -36,6 +36,7 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" are to be in
 The client assigns each agent session a globally unique session ID.
 
 - The session ID is a string. Clients SHOULD use a randomly generated UUID (version 4, [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562)).
+- Clients SHOULD send each server a different session ID for the same agent session, so that a server cannot use the session ID it sees to read that session's messages from another server.
 - The session ID is stable for the whole life of the agent session, including across client restarts.
 - The client MUST send the session ID on every request to a server that supports this extension, including tool calls and `inbox/poll`. It is carried in the request params' `_meta` under the key:
 
@@ -297,7 +298,7 @@ This section is not part of the specification. It lists options some implementat
 
 ## 10. Security considerations
 
-- **The session ID is a bearer-like identifier.** Anyone who knows it may be able to read that session's messages, unless the server also checks the credential. Clients should generate it with a cryptographically secure random source. Clients and servers should avoid logging it carelessly and should treat it with the same care as other secrets in request metadata.
+- **The session ID is a bearer-like identifier.** Anyone who knows it may be able to read that session's messages, unless the server also checks the credential. Every server a session uses sees the ID sent to it, so clients should send each server a different one. Clients should generate it with a cryptographically secure random source. Clients and servers should avoid logging it carelessly and should treat it with the same care as other secrets in request metadata.
 - **Messages are untrusted content.** A message can carry text written by third parties, such as meeting participants or chat members, and may attempt prompt injection. Clients present it to the agent as untrusted content attributed to the server, as they would a tool result.
 - **Unsolicited messages.** A server can append messages the agent did not ask for. Clients may wish to let users limit which servers can deliver messages, or how those messages reach the agent.
 - **Response size.** `maxBytes` lets a client bound response size, but a single message may exceed it. Clients should still enforce their own limits on what they accept and on what they pass to the agent.
