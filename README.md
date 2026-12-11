@@ -33,7 +33,7 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" are to be in
 
 ## 1. Session identity
 
-The client assigns each agent session a globally unique session ID.
+The client assigns each agent session a globally unique session ID for each server it uses.
 
 - The session ID is a string. Clients SHOULD use a randomly generated UUID (version 4, [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562)).
 - Clients SHOULD send each server a different session ID for the same agent session, so that a server cannot use the session ID it sees to read that session's messages from another server.
