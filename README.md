@@ -9,7 +9,7 @@
 
 ## Abstract
 
-MCP Inbox lets an MCP server deliver messages to one particular agent session of an MCP client. For each server, the client assigns each agent session a stable inbox ID and attaches it to every request it sends to that server. The server keeps an ordered log of messages for each inbox ID, and the client reads that log with a long-polling `inbox/poll` method. Each message has the shape of a tool result and is presented to the agent the same way.
+MCP Inbox lets an MCP server deliver messages to one particular agent session of an MCP client. For each server, the client assigns each agent session a stable inbox ID and attaches it to every request it sends to that server. The server keeps an ordered log of messages for each inbox ID, and the client reads that log with a long-polling `inbox/poll` method. A server with nothing coming for a session can say so, and the client then stops polling that inbox until the session next calls one of the server's tools. Each message has the shape of a tool result and is presented to the agent the same way.
 
 Typical uses:
 
@@ -77,8 +77,9 @@ This is a long poll.
 - Otherwise the server holds the request until messages arrive or its own timeout passes, then responds. A response after timeout may contain no messages.
 - If at least one message is waiting, the server MUST return at least one, even if that one message alone exceeds `maxBytes`.
 - How the server measures size against `maxBytes` is up to the server; it is a limit on the response, not a contract about exact byte counts.
+- A poll acknowledges nothing. The cursor the client sends on its next poll is the only acknowledgment of what it has read. A server SHOULD NOT treat sending a response as acknowledging its messages, since the client may abandon a poll (see "Tool calls and polls") and never read the response.
 
-There is no "more" flag and no client-supplied wait time. Whether a response is full, partial, or empty, the client simply polls again with the returned cursor.
+There is no "more" flag and no client-supplied wait time. Whether a response is full, partial, or empty, the client polls again with the returned cursor, unless the response is dormant (below).
 
 ### Result
 
@@ -86,14 +87,36 @@ There is no "more" flag and no client-supplied wait time. Whether a response is 
 |---|---|---|
 | `messages` | Message[] | Messages after the request cursor, in log order. May be empty. |
 | `cursor` | string | Opaque cursor to send on the next poll. |
+| `dormant` | boolean | Optional. `true` means the server will append nothing more to this inbox until it receives a `tools/call` carrying this inbox ID. See "Dormant inboxes". |
 
 If `inbox/poll` is sent without an inbox ID in `_meta`, the server SHOULD reject it with JSON-RPC error `-32602` (Invalid params).
 
+### Dormant inboxes
+
+A server that will put nothing in an inbox until the session calls one of its tools answers `dormant: true`, so that the client stops polling.
+
+- `dormant: true` is a promise: the server appends no message to this inbox until it receives a `tools/call` carrying this inbox ID. Unsolicited messages to a dormant inbox are not allowed.
+- A dormant response may carry messages: the last ones, with nothing more to come. It still carries a cursor, which the client sends on its next poll.
+- A server MUST NOT answer `dormant: true` to a poll from a client that did not declare it understands dormant responses (section 5). A client that doesn't know the field ignores it and polls again, and because a dormant inbox is answered at once rather than held, such a client would poll in a tight loop.
+- The server decides from its current state, not from a cache. A wrong dormant answer strands the inbox's messages until the session's next tool call to the server, or the client's next restart.
+- A dormant answer applies to this inbox only. Other inboxes, at this server or others, are unaffected.
+
 ### Client polling
 
-- The client polls continuously: one outstanding `inbox/poll` per session per server.
+- The client keeps one outstanding `inbox/poll` per session per server, except while the inbox is dormant and while a tool call to that server is outstanding (below).
 - After each response, the client issues the next poll with the returned cursor.
+- After a dormant response, the client sends no `inbox/poll` for that inbox until it has sent a `tools/call` carrying the inbox ID to that server and that call has ended, whatever its outcome: a result, an error, a timeout or a cancellation, and even if the call may never have reached the server. It then polls from the cursor it holds.
+- The client need not remember dormancy. It SHOULD poll each inbox once whenever it starts or resumes a session (for example after a client restart), since messages may be waiting from earlier calls; a server with nothing coming answers dormant at once.
 - The client SHOULD use a generous request timeout, on the order of minutes. The timeout exists only to detect a stuck server; normal empty responses come from the server's own timeout.
+
+### Tool calls and polls
+
+While a client has a `tools/call` outstanding to a server for an inbox ID, it has no `inbox/poll` outstanding to that server for that inbox ID.
+
+- Before sending the call, the client abandons any poll it is holding for that inbox. It polls again only after all its calls to that server for that inbox ID have ended. Calls do not wait for one another.
+- Abandoning means the client stops waiting for the response and closes the request (for example, it closes the HTTP/1.1 connection or resets the HTTP/2 stream). The server may still be handling the abandoned poll when the call arrives; the client discards any response to it.
+- So the poll that follows a call is sent after the call's result has arrived, and sees whatever the call changed, such as a new subscription.
+- A long tool call delays delivery of that server's messages to the session until it ends.
 
 ## 4. Messages
 
@@ -117,14 +140,14 @@ A server that supports this extension advertises it in the `extensions` field of
 }
 ```
 
-A client that supports this extension declares it the same way, in the `extensions` field of the `io.modelcontextprotocol/clientCapabilities` object it sends in `_meta` on every request. The settings object is empty. This tells the server that the client will poll the inbox, so messages it appends will be read.
+A client that supports this extension declares it the same way, in the `extensions` field of the `io.modelcontextprotocol/clientCapabilities` object it sends in `_meta` on every request. This tells the server that the client will poll the inbox, so messages it appends will be read. A client that understands dormant responses (section 3) says so with `"dormant": true` in its settings object; otherwise the settings object is empty, and the server never answers it dormant.
 
 ```json
 {
   "_meta": {
     "io.modelcontextprotocol/clientCapabilities": {
       "extensions": {
-        "io.github.pguillory/inbox": {}
+        "io.github.pguillory/inbox": { "dormant": true }
       }
     }
   }
@@ -157,6 +180,13 @@ interface InboxPollResult {
   resultType: "complete";
   messages: InboxMessage[];
   cursor: string;
+  // Only to a client that declared { "dormant": true }.
+  dormant?: boolean;
+}
+
+// The client's settings in its extension declaration
+interface InboxClientSettings {
+  dormant?: boolean;
 }
 
 // Same fields as CallToolResult
@@ -281,7 +311,7 @@ Nothing arrives before the server's timeout, so it returns an empty result, and 
 
 The following are deliberately left undefined by this extension. Servers and clients decide them for themselves, and later revisions may address them.
 
-- **Retention and acknowledgment.** How long a server keeps messages, whether a poll acknowledges anything, and what happens when a cursor refers to messages the server no longer holds.
+- **Retention.** How long a server keeps messages, and what happens when a cursor refers to messages the server no longer holds.
 - **Session end and cleanup.** How a server learns that a session is over, and when it discards a session's log or the resources tied to it.
 - **Multiple concurrent pollers for one session.** What happens if more than one `inbox/poll` for the same session is outstanding at once.
 - **Binding inbox IDs to credentials.** Whether and how a server ties an inbox ID to the credential or principal that first used it.
@@ -291,7 +321,7 @@ The following are deliberately left undefined by this extension. Servers and cli
 
 This section is not part of the specification. It lists options some implementations may find useful.
 
-- **Poll absence as liveness.** Because clients poll continuously, a server may treat a long gap with no polls for a session as a sign the session has ended, and release resources tied to it.
+- **Poll absence as liveness.** Because clients keep polling inboxes that aren't dormant, a server may treat a long gap with no polls for a session as a sign the session has ended, and release resources tied to it. A client sends no poll during its tool calls to the server, so a server that does this should count those calls (any request carrying the inbox ID) as signs of life too, and should not expect polls from an inbox it answered dormant.
 - **Keying by credential plus inbox ID.** A server may key its logs by the pair (authenticated principal, inbox ID) rather than inbox ID alone, so that an inbox ID presented under another credential reaches a different, empty log.
 - **Cursor persistence.** A client that stores the latest cursor with the session can resume after a restart without receiving messages again.
 - **Cursor design.** A log offset or sequence number makes a simple cursor; cursors stay opaque to clients either way.
@@ -302,7 +332,7 @@ This section is not part of the specification. It lists options some implementat
 - **Messages are untrusted content.** A message can carry text written by third parties, such as meeting participants or chat members, and may attempt prompt injection. Clients present it to the agent as untrusted content attributed to the server, as they would a tool result.
 - **Unsolicited messages.** A server can append messages the agent did not ask for. Clients may wish to let users limit which servers can deliver messages, or how those messages reach the agent.
 - **Response size.** `maxBytes` lets a client bound response size, but a single message may exceed it. Clients should still enforce their own limits on what they accept and on what they pass to the agent.
-- **Resource use.** Each session holds one open long poll per server. Servers should size timeouts and connection limits accordingly.
+- **Resource use.** Each session holds one open long poll per server, except for dormant inboxes. Servers should size timeouts and connection limits accordingly, and answer dormant for sessions with nothing coming.
 
 ## License
 
