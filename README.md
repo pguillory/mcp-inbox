@@ -66,7 +66,7 @@ The client reads a session's log with `inbox/poll`. The inbox ID comes from `_me
 
 | Param | Type | Required | Description |
 |---|---|---|---|
-| `cursor` | string | No | Opaque cursor returned by a previous poll. Omit it to start from the beginning of what the server holds for the session. |
+| `cursor` | string | No | Opaque cursor returned by a previous poll. Omit it to start from the beginning of what the server holds for the session. See "Unrecognised cursors". |
 | `maxBytes` | integer | No | Requested upper bound on the size of the returned messages. The server applies its own default when it is absent and its own cap when it is larger. |
 
 ### Behavior
@@ -91,6 +91,31 @@ There is no "more" flag and no client-supplied wait time. Whether a response is 
 
 If `inbox/poll` is sent without an inbox ID in `_meta`, the server SHOULD reject it with JSON-RPC error `-32602` (Invalid params).
 
+### Unrecognised cursors
+
+A server may not recognise a cursor the client sends: it may have expired, been issued for another inbox, or been issued before the server was reset.
+
+- The server MAY treat the cursor as absent and answer from the beginning of what it holds for the session, as if the client had sent none.
+- Otherwise the server MUST reject the poll with JSON-RPC error `-32602` (Invalid params) and `error.data.reason` equal to `"io.github.pguillory/unknownCursor"`:
+
+  ```json
+  {
+    "jsonrpc": "2.0",
+    "id": 9,
+    "error": {
+      "code": -32602,
+      "message": "Unknown cursor",
+      "data": { "reason": "io.github.pguillory/unknownCursor" }
+    }
+  }
+  ```
+
+- A client that gets this error for a poll that carried a cursor discards the cursor and polls again once without one. Messages the agent has already seen may arrive again, and messages the server no longer holds are lost.
+- A client does this only when the code is `-32602` and `data.reason` matches exactly. Any other error, including a different `-32602`, is not a recovery case. If the poll without a cursor is rejected the same way, the client treats it as an ordinary error.
+- A server that accepts every well-formed cursor never sends this error.
+
+The reason string is **provisional**, like the extension identifier.
+
 ### Dormant inboxes
 
 A server that will put nothing in an inbox until the session calls one of its tools answers `dormant: true`, so that the client stops polling.
@@ -104,7 +129,7 @@ A server that will put nothing in an inbox until the session calls one of its to
 ### Client polling
 
 - The client keeps one outstanding `inbox/poll` per session per server, except while the inbox is dormant and while a tool call to that server is outstanding (below).
-- After each response, the client issues the next poll with the returned cursor.
+- After each successful response, the client issues the next poll with the returned cursor.
 - After a dormant response, the client sends no `inbox/poll` for that inbox until it has sent a `tools/call` carrying the inbox ID to that server and that call has ended, whatever its outcome: a result, an error, a timeout or a cancellation, and even if the call may never have reached the server. It then polls from the cursor it holds.
 - The client need not remember dormancy. It SHOULD poll each inbox once whenever it starts or resumes a session (for example after a client restart), since messages may be waiting from earlier calls; a server with nothing coming answers dormant at once.
 - The client SHOULD use a generous request timeout, on the order of minutes. The timeout exists only to detect a stuck server; normal empty responses come from the server's own timeout.
@@ -311,7 +336,7 @@ Nothing arrives before the server's timeout, so it returns an empty result, and 
 
 The following are deliberately left undefined by this extension. Servers and clients decide them for themselves, and later revisions may address them.
 
-- **Retention.** How long a server keeps messages, and what happens when a cursor refers to messages the server no longer holds.
+- **Retention.** How long a server keeps messages. What a server answers to a cursor it does not recognise is defined in section 3.
 - **Session end and cleanup.** How a server learns that a session is over, and when it discards a session's log or the resources tied to it.
 - **Multiple concurrent pollers for one session.** What happens if more than one `inbox/poll` for the same session is outstanding at once.
 - **Binding inbox IDs to credentials.** Whether and how a server ties an inbox ID to the credential or principal that first used it.
@@ -323,7 +348,7 @@ This section is not part of the specification. It lists options some implementat
 
 - **Poll absence as liveness.** Because clients keep polling inboxes that aren't dormant, a server may treat a long gap with no polls for a session as a sign the session has ended, and release resources tied to it. A client sends no poll during its tool calls to the server, so a server that does this should count those calls (any request carrying the inbox ID) as signs of life too, and should not expect polls from an inbox it answered dormant.
 - **Keying by credential plus inbox ID.** A server may key its logs by the pair (authenticated principal, inbox ID) rather than inbox ID alone, so that an inbox ID presented under another credential reaches a different, empty log.
-- **Cursor persistence.** A client that stores the latest cursor with the session can resume after a restart without receiving messages again.
+- **Cursor persistence.** A client that stores the latest cursor with the session can resume after a restart without receiving messages again, while the server still recognises that cursor.
 - **Cursor design.** A log offset or sequence number makes a simple cursor; cursors stay opaque to clients either way.
 
 ## 10. Security considerations
